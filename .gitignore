@@ -1,0 +1,7 @@
+/build/
+/build-*/
+/CMakeUserPresets.json
+/frontend/node_modules/
+/frontend/dist/
+/frontend/playwright-report/
+/frontend/test-results/
