@@ -5,12 +5,12 @@ import { useWorkspace } from './simulation'
 import type { View } from './simulation'
 
 const statusText: Record<Message['status'], string> = {
-  queued: '已排队', inFlight: '传输中', delivered: '已送达', dropped: '发送失败',
+  queued: '已排队', inFlight: '传输中', delivered: '已送达', dropped: '发送失败', retrying: '等待重传',
 }
 
 const chatError: Record<string, string> = {
   'Destination network unreachable': '路由表中没有可达路径',
-  'TCP sequence gap in the established connection': 'TCP 序号出现缺口。重置可恢复初始连接。',
+  'TCP is waiting for earlier data bytes': '等待较早的 TCP 数据补齐',
   'Chat exceeds the link MTU': '消息字节数超过链路 MTU',
   'Outgoing interface is down': '发送接口已断开',
 }
@@ -68,7 +68,8 @@ export function Chat({ view, send }: {
               onClick={() => useWorkspace.setState({ panel: 'packet', message: message.id, event: message.event || null })}>
               <span className="bubble">{inbound ? message.received : message.text}</span>
               <span className={'message-status ' + message.status}>
-                {inbound ? '来自 ' + peer.name : statusText[message.status]}
+                <span>{inbound ? '来自 ' + peer.name : statusText[message.status]}</span>
+                {!inbound && message.attempts > 1 && <span> · 已尝试 {message.attempts} 次</span>}
                 {message.reason && <small>{chatError[message.reason] ?? message.reason}</small>}
               </span>
             </button>

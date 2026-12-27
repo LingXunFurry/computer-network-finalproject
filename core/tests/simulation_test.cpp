@@ -19,16 +19,22 @@ DeviceId deviceNamed(const SimulationEngine& engine, const std::string& name) {
     return (*found)->id();
 }
 
-const MessageRecord& finish(SimulationEngine& engine, MessageId message) {
+const MessageRecord& waitForMessage(SimulationEngine& engine, MessageId message,
+                                    bool expectRetry = false) {
     for (std::size_t step = 0; step < 4000; ++step) {
         const auto& entry = engine.messages().at(message);
-        if (entry.status == MessageStatus::delivered || entry.status == MessageStatus::dropped) {
+        if (entry.status == MessageStatus::delivered || entry.status == MessageStatus::dropped ||
+            (expectRetry && entry.status == MessageStatus::retrying)) {
             return entry;
         }
         REQUIRE(engine.step());
     }
     FAIL("Message did not finish within the event budget");
     return engine.messages().at(message);
+}
+
+const MessageRecord& finish(SimulationEngine& engine, MessageId message) {
+    return waitForMessage(engine, message);
 }
 
 std::size_t minimumHops(const SimulationEngine& engine, DeviceId source, DeviceId target) {
@@ -149,11 +155,11 @@ TEST_CASE("Unreachable destinations, exhausted TTL and excessive MTU yield drop 
     const auto h1 = deviceNamed(engine, "H1");
     const auto h2 = deviceNamed(engine, "H2");
     const auto cold = engine.send(h1, h2, "before RIP");
-    CHECK(finish(engine, cold).dropReason == "Destination network unreachable");
+    CHECK(waitForMessage(engine, cold, true).dropReason == "Destination network unreachable");
     engine.reset();
     engine.advance(8 * second, 10000);
     const auto expired = engine.send(h1, h2, "TTL", 1);
-    CHECK(finish(engine, expired).dropReason == "IPv4 TTL expired");
+    CHECK(waitForMessage(engine, expired, true).dropReason == "IPv4 TTL expired");
     const auto oversized = engine.send(h1, h2, std::string(1461, 'x'));
     CHECK(finish(engine, oversized).dropReason == "Chat exceeds the link MTU");
 }
@@ -170,20 +176,94 @@ TEST_CASE("A link interruption invalidates in-flight frames and seeded errors ar
     REQUIRE(inFlight.history().back().type == EventType::frameTransmit);
     inFlight.setLink(0, false);
     inFlight.setLink(0, true);
-    CHECK(finish(inFlight, id).dropReason == "Link changed while the frame was in transit");
+    CHECK(waitForMessage(inFlight, id, true).dropReason ==
+          "Link changed while the frame was in transit");
+    CHECK(finish(inFlight, id).received == "wire");
 
     auto topology = directTopology();
     topology.links[0].corruptionRate = 1.0;
     SimulationEngine corrupted(topology, 7);
     const auto corruptOnce = [&]() {
         const auto message = corrupted.send(0, 1, "wire");
-        CHECK(finish(corrupted, message).status == MessageStatus::dropped);
+        CHECK(waitForMessage(corrupted, message, true).status == MessageStatus::retrying);
         return corrupted.event(corrupted.messages().at(message).lastEvent)
             ->packet->layer(Layer::physical);
     };
     const auto first = corruptOnce();
     corrupted.reset();
     CHECK(corruptOnce() == first);
+}
+
+TEST_CASE("Queued TCP messages recover in sequence after RIP becomes reachable") {
+    SimulationEngine engine;
+    const auto h1 = deviceNamed(engine, "H1");
+    const auto h2 = deviceNamed(engine, "H2");
+    const auto a = deviceNamed(engine, "A");
+    std::vector<LinkId> exits;
+    for (const auto id : engine.devices().at(a)->interfaces()) {
+        if (engine.devices().at(engine.peer(id).device)->routingTable()) {
+            exits.push_back(engine.interface(id).link);
+            engine.setLink(exits.back(), false);
+        }
+    }
+    REQUIRE(exits.size() == 2);
+    engine.advance(8 * second, 10000);
+
+    const auto first = engine.send(h1, h2, "🙂");
+    const auto secondMessage = engine.send(h1, h2, "还在吗");
+    engine.advance(engine.time() + 5 * second, 10000);
+    REQUIRE(engine.messages().at(first).status == MessageStatus::retrying);
+    CHECK(engine.messages().at(first).dropReason == "Destination network unreachable");
+    CHECK(engine.messages().at(first).attempts >= 2);
+    CHECK(engine.messages().at(secondMessage).status == MessageStatus::queued);
+    CHECK(engine.messages().at(secondMessage).attempts == 0);
+
+    bool sawRetry = false;
+    const auto source = engine.interface(engine.devices().at(h1)->interfaces().front()).address;
+    const auto target = engine.interface(engine.devices().at(h2)->interfaces().front()).address;
+    for (const auto& event : engine.history()) {
+        if (event.message == first && event.type == EventType::tcpRetransmit) {
+            const auto tcp =
+                TCPSegment::deserialize(event.packet->layer(Layer::transport), source, target);
+            CHECK(tcp.header.sequence == 1000);
+            sawRetry = true;
+        }
+    }
+    REQUIRE(sawRetry);
+
+    engine.setLink(exits.front(), true);
+    const auto last = engine.send(h1, h2, "你好");
+    REQUIRE(finish(engine, last).received == "你好");
+    CHECK(engine.messages().at(first).received == "🙂");
+    CHECK(engine.messages().at(secondMessage).received == "还在吗");
+    CHECK(engine.messages().at(first).path.size() == minimumHops(engine, h1, h2));
+    const auto& receiver = dynamic_cast<const Host&>(*engine.devices().at(h2));
+    CHECK(receiver.chat() == std::vector<MessageId>{first, secondMessage, last});
+}
+
+TEST_CASE("Losing a TCP ACK resends the segment without delivering it twice") {
+    SimulationEngine engine(directTopology());
+    const auto first = engine.send(0, 1, "one");
+    REQUIRE(finish(engine, first).received == "one");
+    for (std::size_t step = 0; step < 12; ++step) {
+        REQUIRE(engine.step());
+        if (engine.history().back().type == EventType::frameTransmit) {
+            break;
+        }
+    }
+    const auto& acknowledgment = engine.history().back();
+    REQUIRE(acknowledgment.type == EventType::frameTransmit);
+    REQUIRE(acknowledgment.source == 1);
+    REQUIRE(acknowledgment.message == 0);
+    engine.setLink(0, false);
+    engine.setLink(0, true);
+    const auto next = engine.send(0, 1, "two");
+    REQUIRE(finish(engine, next).received == "two");
+    CHECK(engine.messages().at(first).attempts == 2);
+    CHECK(engine.messages().at(first).status == MessageStatus::delivered);
+    CHECK(engine.messages().at(first).path == std::vector<LinkId>{0});
+    const auto& receiver = dynamic_cast<const Host&>(*engine.devices().at(1));
+    CHECK(receiver.chat() == std::vector<MessageId>{first, next});
 }
 
 TEST_CASE("Virtual time is bounded and reset restores direct routes") {

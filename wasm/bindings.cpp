@@ -46,6 +46,7 @@ val eventValue(const Event& event) {
     value.set("interface", optionalNumber(event.interface));
     value.set("link", optionalNumber(event.link));
     value.set("message", event.message);
+    value.set("attempt", event.attempt);
     value.set("layer", event.layer ? val(std::string(layerName(*event.layer))) : val::null());
     value.set("detail", event.detail);
     value.set("packetKind",
@@ -182,8 +183,8 @@ class BrowserSimulation {
                    }));
         result.set("messages", asArray(engine_.messages(), [](const auto& entry) {
                        const auto& record = entry.second;
-                       constexpr std::array<std::string_view, 4> statuses{"queued", "inFlight",
-                                                                          "delivered", "dropped"};
+                       constexpr std::array<std::string_view, 5> statuses{
+                           "queued", "inFlight", "delivered", "dropped", "retrying"};
                        auto value = val::object();
                        value.set("id", record.id);
                        value.set("source", record.source);
@@ -193,6 +194,7 @@ class BrowserSimulation {
                        value.set("status",
                                  std::string(statuses.at(static_cast<std::size_t>(record.status))));
                        value.set("reason", record.dropReason);
+                       value.set("attempts", record.attempts);
                        value.set("path", asArray(record.path, [](LinkId id) { return id; }));
                        value.set("event", static_cast<double>(record.lastEvent));
                        return value;

@@ -5,7 +5,7 @@
 namespace netlab {
 
 std::string_view eventName(EventType type) {
-    constexpr std::array<std::string_view, 14> names{"MESSAGE_SEND",
+    constexpr std::array<std::string_view, 16> names{"MESSAGE_SEND",
                                                      "LAYER_ENCAPSULATION",
                                                      "FRAME_TRANSMIT",
                                                      "FRAME_RECEIVE",
@@ -18,7 +18,9 @@ std::string_view eventName(EventType type) {
                                                      "ROUTE_TABLE_CHANGED",
                                                      "LINK_DOWN",
                                                      "LINK_UP",
-                                                     "MESSAGE_DELIVERED"};
+                                                     "MESSAGE_DELIVERED",
+                                                     "TCP_RETRANSMIT",
+                                                     "TCP_ACK"};
     return names.at(static_cast<std::size_t>(type));
 }
 

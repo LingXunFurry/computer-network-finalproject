@@ -41,20 +41,20 @@ class SimulationEngine {
     struct Transfer {
         InterfaceId from;
         InterfaceId to;
-        MessageId message;
+        PacketTransit transit;
         Snapshot trace;
         std::uint64_t generation;
     };
 
     void schedule(Time when, std::function<void()> work);
     std::uint64_t record(Event event);
-    void drop(DeviceId device, MessageId message, std::string reason,
+    void drop(DeviceId device, const PacketTransit& transit, std::string reason,
               std::optional<InterfaceId> interface = {}, Snapshot trace = {});
-    void deliver(DeviceId device, MessageId message, std::string text, Snapshot trace);
+    void deliver(DeviceId device, PacketTransit transit, std::string text, Snapshot trace);
     void stage(Event event, std::initializer_list<Layer> layers);
 
-    bool transmitIPv4(InterfaceId from, IPv4Address nextHop, const IPv4Packet& packet,
-                      MessageId message, Bytes application = {}, Snapshot before = {});
+    void transmitIPv4(InterfaceId from, IPv4Address nextHop, const IPv4Packet& packet,
+                      PacketTransit transit, Bytes application = {}, Snapshot before = {});
     void depart(Transfer transfer);
     void arrive(Transfer transfer);
     void makeDevicesAndInterfaces();

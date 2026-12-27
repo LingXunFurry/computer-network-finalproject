@@ -5,9 +5,12 @@
 #include "netlab/routing/rip.hpp"
 #include "netlab/simulation/event.hpp"
 
+#include <deque>
+
 namespace netlab {
 
 class SimulationEngine;
+struct TCPSegment;
 
 class NetworkDevice {
   public:
@@ -22,7 +25,7 @@ class NetworkDevice {
     virtual void start(SimulationEngine&) {}
     virtual void linkChanged(SimulationEngine&, const NetworkInterface&) {}
     virtual void receive(SimulationEngine& engine, InterfaceId interface, IPv4Packet packet,
-                         MessageId message, Snapshot trace) = 0;
+                         PacketTransit transit, Snapshot trace) = 0;
 
   protected:
     std::uint16_t nextIdentification() { return identification_++; }
@@ -36,11 +39,13 @@ class NetworkDevice {
 
 class Host final : public NetworkDevice {
   public:
+    static constexpr Time retransmissionTimeout = 3 * second;
+
     Host(DeviceId id, std::string name, HostConfig config);
     void send(SimulationEngine& engine, IPv4Address destination, MessageId message,
               const std::string& text, std::uint8_t ttl);
     void receive(SimulationEngine& engine, InterfaceId interface, IPv4Packet packet,
-                 MessageId message, Snapshot trace) override;
+                 PacketTransit transit, Snapshot trace) override;
 
     const HostConfig& config() const { return config_; }
     std::uint32_t nextSequence() const { return sendNext_; }
@@ -48,10 +53,26 @@ class Host final : public NetworkDevice {
     const std::vector<MessageId>& chat() const { return chat_; }
 
   private:
+    struct PendingMessage {
+        MessageId id;
+        IPv4Address destination;
+        std::uint8_t ttl;
+        Bytes bytes;
+        std::uint32_t sequence{};
+        std::uint32_t attempt{};
+    };
+
+    void transmitPending(SimulationEngine& engine);
+    void acknowledge(SimulationEngine& engine, std::uint32_t acknowledgment);
+    void sendAck(SimulationEngine& engine, IPv4Address destination);
+    void transmitTcp(SimulationEngine& engine, IPv4Address destination, std::uint8_t ttl,
+                     TCPSegment segment, PacketTransit transit);
+
     HostConfig config_;
     std::uint32_t sendNext_;
     std::uint32_t receiveNext_;
     std::vector<MessageId> chat_;
+    std::deque<PendingMessage> pending_;
 };
 
 class Router final : public NetworkDevice {
@@ -62,7 +83,7 @@ class Router final : public NetworkDevice {
     void start(SimulationEngine& engine) override;
     void linkChanged(SimulationEngine& engine, const NetworkInterface& interface) override;
     void receive(SimulationEngine& engine, InterfaceId interface, IPv4Packet packet,
-                 MessageId message, Snapshot trace) override;
+                 PacketTransit transit, Snapshot trace) override;
 
   private:
     void receiveRip(SimulationEngine& engine, InterfaceId interface, const IPv4Packet& packet,

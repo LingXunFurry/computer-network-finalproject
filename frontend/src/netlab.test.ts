@@ -17,7 +17,7 @@ const topology: Topology = {
 
 const message: Message = {
   id: 1, source: 3, target: 0, text: '收到', received: '收到', status: 'delivered',
-  reason: '', path: [2, 1, 0], event: 32,
+  reason: '', attempts: 1, path: [2, 1, 0], event: 32,
 }
 
 describe('examining the simulation records', () => {

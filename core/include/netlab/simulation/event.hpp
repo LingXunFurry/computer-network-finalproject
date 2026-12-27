@@ -24,7 +24,9 @@ enum class EventType {
     routesChanged,
     linkDown,
     linkUp,
-    delivered
+    delivered,
+    tcpRetransmit,
+    tcpAck
 };
 
 std::string_view eventName(EventType type);
@@ -40,6 +42,12 @@ struct PacketSnapshot {
 
 using Snapshot = std::shared_ptr<const PacketSnapshot>;
 
+struct PacketTransit {
+    MessageId message{};
+    std::uint32_t attempt{};
+    std::vector<LinkId> path;
+};
+
 struct Event {
     std::uint64_t id{};
     Time time{};
@@ -49,6 +57,7 @@ struct Event {
     std::optional<InterfaceId> interface;
     std::optional<LinkId> link;
     MessageId message{};
+    std::uint32_t attempt{};
     std::optional<Layer> layer;
     std::string detail;
     Snapshot packet;
@@ -57,7 +66,7 @@ struct Event {
     std::vector<RouteChange> changes;
 };
 
-enum class MessageStatus { queued, inFlight, delivered, dropped };
+enum class MessageStatus { queued, inFlight, delivered, dropped, retrying };
 
 struct MessageRecord {
     MessageId id;
@@ -69,6 +78,7 @@ struct MessageRecord {
     std::string dropReason;
     std::vector<LinkId> path;
     std::uint64_t lastEvent{};
+    std::uint32_t attempts{};
 };
 
 } // namespace netlab

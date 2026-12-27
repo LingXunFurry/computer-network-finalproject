@@ -98,7 +98,7 @@ void Router::transmitRip(SimulationEngine& engine) {
                                      .source = port.address,
                                      .destination = RipResponse::multicast},
                                     udp.serialize(port.address, RipResponse::multicast)};
-            engine.transmitIPv4(interfaceId, RipResponse::multicast, packet, 0,
+            engine.transmitIPv4(interfaceId, RipResponse::multicast, packet, {},
                                 std::move(application));
         }
     }
@@ -139,17 +139,17 @@ void Router::receiveRip(SimulationEngine& engine, InterfaceId interfaceId, const
 }
 
 void Router::receive(SimulationEngine& engine, InterfaceId interfaceId, IPv4Packet packet,
-                     MessageId message, Snapshot trace) {
+                     PacketTransit transit, Snapshot trace) {
     if (packet.header.destination == RipResponse::multicast) {
         try {
             receiveRip(engine, interfaceId, packet, trace);
         } catch (const ProtocolError& error) {
-            engine.drop(id(), message, error.what(), interfaceId, std::move(trace));
+            engine.drop(id(), transit, error.what(), interfaceId, std::move(trace));
         }
         return;
     }
     if (packet.header.ttl <= 1) {
-        engine.drop(id(), message, "IPv4 TTL expired", interfaceId, std::move(trace));
+        engine.drop(id(), transit, "IPv4 TTL expired", interfaceId, std::move(trace));
         return;
     }
 
@@ -158,7 +158,8 @@ void Router::receive(SimulationEngine& engine, InterfaceId interfaceId, IPv4Pack
     event.type = EventType::routeLookup;
     event.source = id();
     event.interface = interfaceId;
-    event.message = message;
+    event.message = transit.message;
+    event.attempt = transit.attempt;
     event.layer = Layer::network;
     event.packet = trace;
     event.detail = route == nullptr ? "No matching route" : "Matched " + route->network.toString();
@@ -168,14 +169,15 @@ void Router::receive(SimulationEngine& engine, InterfaceId interfaceId, IPv4Pack
     }
     engine.record(std::move(event));
     if (route == nullptr) {
-        engine.drop(id(), message, "Destination network unreachable", interfaceId,
+        engine.drop(id(), transit, "Destination network unreachable", interfaceId,
                     std::move(trace));
         return;
     }
 
     --packet.header.ttl;
     const auto nextHop = route->nextHop.value_or(packet.header.destination);
-    engine.transmitIPv4(route->interface, nextHop, packet, message, {}, std::move(trace));
+    engine.transmitIPv4(route->interface, nextHop, packet, std::move(transit), {},
+                        std::move(trace));
 }
 
 } // namespace netlab

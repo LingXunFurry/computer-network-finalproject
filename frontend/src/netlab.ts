@@ -2,7 +2,7 @@ export type Layer = 'application' | 'transport' | 'network' | 'ethernet' | 'phys
 export type EventKind = 'MESSAGE_SEND' | 'LAYER_ENCAPSULATION' | 'FRAME_TRANSMIT'
   | 'FRAME_RECEIVE' | 'LAYER_DECAPSULATION' | 'ROUTE_LOOKUP' | 'PACKET_FORWARD' | 'PACKET_DROP'
   | 'RIP_UPDATE_SEND' | 'RIP_UPDATE_RECEIVE' | 'ROUTE_TABLE_CHANGED' | 'LINK_DOWN' | 'LINK_UP'
-  | 'MESSAGE_DELIVERED'
+  | 'MESSAGE_DELIVERED' | 'TCP_RETRANSMIT' | 'TCP_ACK'
 
 export const eventLabel: Record<EventKind, string> = {
   MESSAGE_SEND: '提交消息',
@@ -19,6 +19,8 @@ export const eventLabel: Record<EventKind, string> = {
   LINK_DOWN: '断开链路',
   LINK_UP: '恢复链路',
   MESSAGE_DELIVERED: '恢复消息',
+  TCP_RETRANSMIT: 'TCP 重传',
+  TCP_ACK: '接收 TCP 确认',
 }
 
 export const layerLabel: Record<Layer, string> = {
@@ -77,7 +79,8 @@ export interface Message {
   target: number
   text: string
   received: string
-  status: 'queued' | 'inFlight' | 'delivered' | 'dropped'
+  status: 'queued' | 'inFlight' | 'delivered' | 'dropped' | 'retrying'
+  attempts: number
   reason: string
   path: number[]
   event: number
@@ -99,6 +102,7 @@ export interface TraceEvent {
   interface: number | null
   link: number | null
   message: number
+  attempt: number
   layer: Layer | null
   detail: string
   packetKind: 'chat' | 'rip' | null

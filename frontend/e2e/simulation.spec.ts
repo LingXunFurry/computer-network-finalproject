@@ -74,3 +74,29 @@ test('cuts a recorded router link and converges on another shortest path', async
   await expect(page.getByTestId('virtual-time')).toHaveText('0.000 s')
   await expect(page.getByText('已送达', { exact: true })).toHaveCount(0)
 })
+
+test('delivers queued messages after routing returns without resetting TCP', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: '网络拓扑' })).toBeVisible()
+  await advance(page)
+  const link = page.getByLabel('链路', { exact: true })
+  for (const label of ['A — B · 连通', 'A — C · 连通']) {
+    await link.selectOption({ label })
+    await page.getByRole('button', { name: '断开所选' }).click()
+  }
+  await advance(page)
+  await send(page, '🙂')
+  await send(page, '还在吗')
+  await advance(page)
+  await expect(page.getByText('等待重传', { exact: true })).toHaveCount(1)
+  await expect(page.getByText('已排队', { exact: true })).toHaveCount(1)
+
+  await page.getByRole('button', { name: '恢复所选' }).click()
+  await send(page, '你好')
+  await advance(page)
+  await expect(page.getByText('已送达', { exact: true })).toHaveCount(3)
+  await page.getByRole('button', { name: 'H2', exact: true }).click()
+  const terminal = page.getByRole('region', { name: '聊天终端' })
+  await expect(terminal.locator('.bubble')).toHaveText(['🙂', '还在吗', '你好'])
+  await expect(page.getByTestId('actual-path')).toHaveText('H1 → A → C → E → H2')
+})

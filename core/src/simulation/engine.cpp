@@ -142,7 +142,11 @@ std::uint64_t SimulationEngine::record(Event event) {
     event.id = nextEvent_++;
     event.time = now_;
     if (event.message != 0) {
-        messages_.at(event.message).lastEvent = event.id;
+        auto& message = messages_.at(event.message);
+        if (event.type == EventType::delivered ||
+            (message.status != MessageStatus::delivered && event.attempt == message.attempts)) {
+            message.lastEvent = event.id;
+        }
     }
     if (history_.size() == historyLimit) {
         history_.pop_front();
@@ -177,13 +181,12 @@ MessageId SimulationEngine::send(DeviceId source, DeviceId target, std::string t
                                         .path = {}});
     schedule(now_, [this, host, ip, id, ttl] {
         auto& message = messages_.at(id);
-        message.status = MessageStatus::inFlight;
         Event event;
         event.type = EventType::messageSend;
         event.source = message.source;
         event.target = message.target;
         event.message = id;
-        event.detail = "Chat message sent";
+        event.detail = "Chat message submitted";
         record(std::move(event));
         host->send(*this, ip, id, message.text, ttl);
     });
@@ -212,12 +215,14 @@ void SimulationEngine::setLink(LinkId id, bool up) {
     }
 }
 
-void SimulationEngine::drop(DeviceId device, MessageId message, std::string reason,
+void SimulationEngine::drop(DeviceId device, const PacketTransit& transit, std::string reason,
                             std::optional<InterfaceId> port, Snapshot trace) {
-    if (message != 0) {
-        auto& entry = messages_.at(message);
-        entry.status = MessageStatus::dropped;
-        entry.dropReason = reason;
+    if (transit.message != 0) {
+        auto& entry = messages_.at(transit.message);
+        if (entry.status != MessageStatus::delivered && transit.attempt == entry.attempts) {
+            entry.status = transit.attempt == 0 ? MessageStatus::dropped : MessageStatus::retrying;
+            entry.dropReason = reason;
+        }
     }
     Event event;
     event.type = EventType::drop;
@@ -226,30 +231,34 @@ void SimulationEngine::drop(DeviceId device, MessageId message, std::string reas
     if (port) {
         event.link = interface(*port).link;
     }
-    event.message = message;
+    event.message = transit.message;
+    event.attempt = transit.attempt;
     event.detail = std::move(reason);
     event.packet = std::move(trace);
     record(std::move(event));
 }
 
-void SimulationEngine::deliver(DeviceId device, MessageId message, std::string text,
+void SimulationEngine::deliver(DeviceId device, PacketTransit transit, std::string text,
                                Snapshot trace) {
-    auto& entry = messages_.at(message);
+    auto& entry = messages_.at(transit.message);
     entry.received = std::move(text);
     entry.status = MessageStatus::delivered;
+    entry.dropReason.clear();
+    entry.path = std::move(transit.path);
     Event event;
     event.type = EventType::delivered;
     event.source = entry.source;
     event.target = device;
-    event.message = message;
+    event.message = transit.message;
+    event.attempt = transit.attempt;
     event.detail = "UTF-8 message recovered";
     event.layer = Layer::application;
     event.packet = std::move(trace);
     record(std::move(event));
 }
 
-bool SimulationEngine::transmitIPv4(InterfaceId from, IPv4Address nextHop, const IPv4Packet& packet,
-                                    MessageId message, Bytes application, Snapshot before) {
+void SimulationEngine::transmitIPv4(InterfaceId from, IPv4Address nextHop, const IPv4Packet& packet,
+                                    PacketTransit transit, Bytes application, Snapshot before) {
     const auto& port = interface(from);
     const auto& destination = peer(from);
     auto& link = links_.at(port.link);
@@ -258,8 +267,8 @@ bool SimulationEngine::transmitIPv4(InterfaceId from, IPv4Address nextHop, const
         const char* reason = !port.up                     ? "Outgoing interface is down"
                              : packet.length() > port.mtu ? "IPv4 packet exceeds interface MTU"
                                                           : "Next hop is absent from the link";
-        drop(port.device, message, reason, from, std::move(before));
-        return false;
+        drop(port.device, transit, reason, from, std::move(before));
+        return;
     }
 
     auto trace = std::make_shared<PacketSnapshot>();
@@ -280,7 +289,8 @@ bool SimulationEngine::transmitIPv4(InterfaceId from, IPv4Address nextHop, const
     event.target = destination.device;
     event.interface = from;
     event.link = port.link;
-    event.message = message;
+    event.message = transit.message;
+    event.attempt = transit.attempt;
     event.packet = trace;
     if (before) {
         auto forward = event;
@@ -297,7 +307,10 @@ bool SimulationEngine::transmitIPv4(InterfaceId from, IPv4Address nextHop, const
         record(std::move(rip));
         stage(event, {Layer::application, Layer::transport});
     } else {
-        stage(event, {Layer::application, Layer::transport});
+        if (!trace->layer(Layer::application).empty()) {
+            stage(event, {Layer::application});
+        }
+        stage(event, {Layer::transport});
     }
     stage(event, {Layer::network, Layer::ethernet, Layer::physical});
 
@@ -305,11 +318,10 @@ bool SimulationEngine::transmitIPv4(InterfaceId from, IPv4Address nextHop, const
     const Time departure = std::max(now_, link.busyUntil[direction]);
     link.busyUntil[direction] =
         departure + link.transmissionTime(trace->layer(Layer::physical).size());
-    schedule(departure, [this, transfer = Transfer{from, destination.id, message, trace,
+    schedule(departure, [this, transfer = Transfer{from, destination.id, std::move(transit), trace,
                                                    link.generation}]() mutable {
         depart(std::move(transfer));
     });
-    return true;
 }
 
 void SimulationEngine::depart(Transfer transfer) {
@@ -317,7 +329,7 @@ void SimulationEngine::depart(Transfer transfer) {
     const auto& receiving = interface(transfer.to);
     const auto& link = links_.at(sending.link);
     if (!link.up || link.generation != transfer.generation) {
-        drop(sending.device, transfer.message, "Link changed before transmission", sending.id,
+        drop(sending.device, transfer.transit, "Link changed before transmission", sending.id,
              transfer.trace);
         return;
     }
@@ -328,7 +340,8 @@ void SimulationEngine::depart(Transfer transfer) {
     event.target = receiving.device;
     event.interface = sending.id;
     event.link = sending.link;
-    event.message = transfer.message;
+    event.message = transfer.transit.message;
+    event.attempt = transfer.transit.attempt;
     event.layer = Layer::physical;
     event.detail = "Bit stream entered the virtual link";
     event.packet = transfer.trace;
@@ -340,7 +353,7 @@ void SimulationEngine::depart(Transfer transfer) {
         std::generate_canonical<double, 53>(random_) < link.config.lossRate) {
         schedule(arrival, [this, transfer = std::move(transfer)] {
             const auto& endpoint = interface(transfer.from);
-            drop(endpoint.device, transfer.message, "Frame lost on virtual link", endpoint.id,
+            drop(endpoint.device, transfer.transit, "Frame lost on virtual link", endpoint.id,
                  transfer.trace);
         });
         return;
@@ -365,7 +378,7 @@ void SimulationEngine::arrive(Transfer transfer) {
     const auto& sending = interface(transfer.from);
     const auto& link = links_.at(port.link);
     if (!link.up || link.generation != transfer.generation) {
-        drop(port.device, transfer.message, "Link changed while the frame was in transit", port.id,
+        drop(port.device, transfer.transit, "Link changed while the frame was in transit", port.id,
              transfer.trace);
         return;
     }
@@ -379,7 +392,8 @@ void SimulationEngine::arrive(Transfer transfer) {
     event.target = port.device;
     event.interface = port.id;
     event.link = port.link;
-    event.message = transfer.message;
+    event.message = transfer.transit.message;
+    event.attempt = transfer.transit.attempt;
     event.layer = Layer::physical;
     event.detail = "Bit stream reached the receiving interface";
     event.packet = trace;
@@ -405,8 +419,13 @@ void SimulationEngine::arrive(Transfer transfer) {
         }
         decoded->layer(Layer::network)
             .assign(frame.data.begin(), frame.data.begin() + packet.length());
-        if (transfer.message != 0) {
-            messages_.at(transfer.message).path.push_back(port.link);
+        if (transfer.transit.message != 0) {
+            transfer.transit.path.push_back(port.link);
+            auto& entry = messages_.at(transfer.transit.message);
+            if (entry.status != MessageStatus::delivered &&
+                entry.attempts == transfer.transit.attempt) {
+                entry.path = transfer.transit.path;
+            }
         }
         event.type = EventType::decapsulate;
         event.source = port.device;
@@ -414,13 +433,13 @@ void SimulationEngine::arrive(Transfer transfer) {
         event.detail.clear();
         event.packet = decoded;
         stage(std::move(event), {Layer::physical, Layer::ethernet, Layer::network});
-        schedule(now_, [this, id = port.id, message = transfer.message, packet = std::move(packet),
-                        decoded = std::move(decoded)]() mutable {
+        schedule(now_, [this, id = port.id, transit = std::move(transfer.transit),
+                        packet = std::move(packet), decoded = std::move(decoded)]() mutable {
             devices_.at(interface(id).device)
-                ->receive(*this, id, std::move(packet), message, std::move(decoded));
+                ->receive(*this, id, std::move(packet), std::move(transit), std::move(decoded));
         });
     } catch (const ProtocolError& error) {
-        drop(port.device, transfer.message, error.what(), port.id, std::move(trace));
+        drop(port.device, transfer.transit, error.what(), port.id, std::move(trace));
     }
 }
 

@@ -72,7 +72,9 @@ function PacketPanel({ event, view }: { event: EventDetail; view: View }) {
   return (
     <>
       <div className="selection-bar">
-        <div><strong>{eventLabel[event.type]}</strong><span>{eventLocation(view, event)}</span></div>
+        <div><strong>{eventLabel[event.type]}</strong><span>{eventLocation(view, event)}</span>
+          {event.attempt > 1 && <span> · 第 {event.attempt} 次发送</span>}
+        </div>
         <span className="mono">{seconds(event.time)} s · #{event.id}</span>
       </div>
       {current ? (
@@ -207,7 +209,7 @@ function EventsPanel({ view }: { view: View }) {
   const [filter, setFilter] = useState('all')
   function matches(event: TraceEvent) {
     switch (filter) {
-    case 'chat': return event.message !== 0
+    case 'chat': return event.message !== 0 || event.packetKind === 'chat'
     case 'forward': return event.type === 'PACKET_FORWARD'
     case 'rip': return event.type === 'RIP_UPDATE_SEND' || event.type === 'RIP_UPDATE_RECEIVE'
     case 'routes': return event.type === 'ROUTE_TABLE_CHANGED'

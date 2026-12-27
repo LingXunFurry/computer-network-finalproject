@@ -100,7 +100,7 @@ std::vector<PacketField> inspectFields(const PacketSnapshot& snapshot, Layer lay
         number("Acknowledgment Number", 64, 32, "期望收到的下一个对端字节序号", "接收累计状态");
         number("Data Offset", 96, 4, "TCP 首部长度，以 32 位字为单位", "固定首部为 5");
         number("Reserved", 100, 4, "保留字段", "首部配置");
-        number("Flags", 104, 8, "0x18 表示 PSH 和 ACK", "教学连接状态", true);
+        number("Flags", 104, 8, "0x18 为 PSH 和 ACK，0x10 为独立 ACK", "教学连接状态", true);
         number("Window Size", 112, 16, "通告接收窗口", "教学连接配置");
         number("Checksum", 128, 16, "TCP 首部、载荷和 IPv4 伪首部校验", "反码校验和", true);
         number("Urgent Pointer", 144, 16, "紧急数据指针", "教学连接配置");

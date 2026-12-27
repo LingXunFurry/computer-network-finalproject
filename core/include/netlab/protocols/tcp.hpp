@@ -8,6 +8,7 @@ namespace netlab {
 struct TCPHeader {
     static constexpr std::size_t size = 20;
     static constexpr std::uint8_t protocol = 6;
+    static constexpr std::uint8_t ack = 0x10;
     static constexpr std::uint8_t pshAck = 0x18;
 
     std::uint16_t sourcePort{};

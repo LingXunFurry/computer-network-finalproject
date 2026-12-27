@@ -16,12 +16,14 @@
 | Sequence Number | 32 | 当前载荷首字节序号。H1 从 `1000` 开始，H2 从 `2000` 开始，发送后按实际载荷字节数累加。 |
 | Acknowledgment Number | 32 | 已连续接收的对端数据之后期望收到的下一个字节序号。初始值为对端起始序号。 |
 | Data Offset、Reserved | 各 4 | 分别为 `5` 和 `0`，对应 20 字节固定首部。 |
-| Flags | 8 | 基础版聊天数据段设置 `PSH` 和 `ACK`。 |
+| Flags | 8 | 聊天数据段设置 `PSH` 和 `ACK`，独立确认段仅设置 `ACK`。 |
 | Window Size | 16 | 教学演示值 `65535`。 |
 | Checksum | 16 | 对 IPv4 伪首部、TCP 首部和载荷计算反码校验和。 |
 | Urgent Pointer | 16 | 固定为 `0`。 |
 
-两主机从已建立连接的教学状态开始。这里的起始序号是初始可发送的数据字节序号。基础版按序接收数据，通过数据段携带累计确认号，以仿真接收和丢弃事件显示消息状态。若已发出的段在途中丢失，接收方会报告后续段的序号缺口，重置仿真可重新建立初始状态。握手、独立 ACK、挥手、超时重传和完整的 TCP 流控属于增强范围。TCP 格式及校验和依据 [RFC 9293 §3.1](https://www.rfc-editor.org/rfc/rfc9293.html#section-3.1) 和 [RFC 1071](https://www.rfc-editor.org/rfc/rfc1071.html)。
+两主机从已建立连接的教学状态开始。这里的起始序号是初始可发送的数据字节序号。每个方向最多保留一个未确认的数据段，后续消息排队。首次发送为载荷分配序号。若虚拟 3 秒内还未收到对应 ACK，发送方用原序号和原载荷重传。受影响消息显示为「等待重传」，链路恢复并收敛后继续传送。
+
+接收方按序交付消息，通过独立 ACK 或数据段回送累计确认号。ACK 也经过完整的封装和路由过程。已接收的段若因 ACK 丢失再次到达，接收方重发 ACK 并跳过重复交付。固定超时和单段发送窗口是本仿真的教学取值。握手、挥手和完整的 TCP 流控属于增强范围。[TCP 首部 RFC 9293 §3.1](https://www.rfc-editor.org/rfc/rfc9293.html#section-3.1) · [超时处理 RFC 9293 §3.10.8](https://www.rfc-editor.org/rfc/rfc9293.html#section-3.10.8) · [校验和 RFC 1071](https://www.rfc-editor.org/rfc/rfc1071.html)
 
 RIP 使用 UDP 源、目的端口 `520`。UDP 的 Length 为 `8 + RIPv2 报文长度`，Checksum 使用 IPv4 伪首部、UDP 首部和载荷，计算结果为 `0x0000` 时发送字段写为 `0xFFFF`。格式依据 [RFC 768](https://www.rfc-editor.org/rfc/rfc768.html)。
 
