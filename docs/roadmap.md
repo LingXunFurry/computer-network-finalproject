@@ -27,10 +27,11 @@
 
 ## 自动检查
 
-当前 GitHub Actions 对 `main` 推送和 Pull Request 运行 CMake 配置，检查 C++20 及标准库支持。Phase 1 接入 Catch2 和 CTest 后，将加入原生编译和协议测试。此后的 Pull Request 检查随对应模块交付加入 `clang-format`、`clang-tidy`、WASM 编译、前端类型检查、Vitest、前端构建和 Playwright。GitHub Pages 部署是完成构建与浏览器验收后的选项。[GitHub Actions 工作流语法](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) · [Vite 静态部署](https://vite.dev/guide/static-deploy.html)
+GitHub Actions 对 `main` 推送和 Pull Request 执行原生编译、CTest、CLI 演示、`clang-format`、`clang-tidy`、WASM 编译、前端类型检查、Vitest、Vite 构建和 Playwright。浏览器测试通过后，工作流保留静态构建产物 `netlab-web`。[GitHub Actions 工作流语法](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax) · [Vite 静态部署](https://vite.dev/guide/static-deploy.html)
 
 ## 当前进度
 
-- Phase 0 已核对课程任务书正文、拓扑图、开发对话和更新后的 RIP 选路要求。
-- 本阶段交付需求、架构、协议、测试计划与工程骨架。实际软件功能测试从 Phase 1 开始记录。
-- 技术方案待审阅。下一阶段是五层报文编解码及对应向量测试。
+- Phase 0 已核对任务书正文、拓扑图和等价路径要求，设计已确认。
+- Phase 1–5 已实现五层协议、逐跳转发、RIPv2、离散事件和 CLI。14 项原生测试通过。示例运行中，消息先经 A、B、E 送达，断开实际路径上的 A—B 后经 A、C、E 送达，恢复链路后保留仍有效的等价路由。
+- Phase 6–7 已接入 WASM、React 界面和自动检查。测试命令和现场演示步骤见 [README](../README.md)。
+- Phase 8 的动态 ARP、完整 TCP 状态机、超时重传和 PCAP 导出保留为增强事项。基础链路模型已经支持按种子复现丢帧和误码。

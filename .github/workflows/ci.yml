@@ -9,12 +9,65 @@ permissions:
   contents: read
 
 jobs:
-  configure:
-    name: Configure native C++20
-    runs-on: ubuntu-latest
+  native:
+    name: Native C++20 and CTest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Check CMake configuration and C++20 support
-        run: cmake -S . -B build
+      - name: Install Clang checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format-18 clang-tidy-18
+      - name: Check C++ formatting
+        run: |
+          git ls-files -z -- 'core/*.cpp' 'core/*.hpp' 'cli/*.cpp' 'wasm/*.cpp' \
+            | xargs -0 clang-format-18 --dry-run --Werror
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure
+      - name: Run the CLI scenario
+        run: ./build/netlab_cli
+      - name: Analyze native sources
+        run: |
+          git ls-files -z -- 'core/src/*.cpp' 'cli/*.cpp' \
+            | xargs -0 clang-tidy-18 -p build --checks='-*,clang-analyzer-*' --warnings-as-errors='clang-analyzer-*'
+
+  browser:
+    name: WASM, frontend and Playwright
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the Emscripten engine
+        run: |
+          git clone --depth 1 --branch 4.0.15 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install 4.0.15
+          "$RUNNER_TEMP/emsdk/emsdk" activate 4.0.15
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          emcmake cmake -S . -B build-wasm -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build build-wasm --parallel 2
+      - name: Install and test the frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: Test the built app in Chromium
+        working-directory: frontend
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        with:
+          name: netlab-web
+          path: frontend/dist/
+          if-no-files-found: error
